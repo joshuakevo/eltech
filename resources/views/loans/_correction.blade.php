@@ -88,11 +88,17 @@
                         </div>
                         @unless($loan->isLockedUp())
                         <div class="mb-2">
+                            <label class="form-label small fw-semibold mb-1">Term (months)</label>
+                            <input type="number" name="term_months" min="1" max="600" step="1" class="form-control form-control-sm lc-in" value="{{ old('term_months', $loan->term_months) }}">
+                            <div class="form-text">Wrong period captured (e.g. 6 instead of 8)? Change it here: maturity becomes disbursement + term
+                                (now {{ $loan->term_months }} months, maturing {{ $loan->maturity_date?->format('d M Y') }}). <span id="lcTermNote" class="fw-semibold"></span></div>
+                        </div>
+                        <div class="mb-2">
                             <label class="form-label small fw-semibold mb-1">Installment</label>
                             <input type="number" name="installment" step="any" min="0" class="form-control form-control-sm lc-in" value="{{ old('installment', $lcTermsInstallment) }}" placeholder="Blank = fit the balance to maturity">
                             <div class="form-text">
                                 @if($lcTermsInstallment)Starts at the installment from disbursement ({{ number_format($loan->principal, 0) }} at {{ $loan->interest_rate }}% {{ $loan->interest_method }} over {{ $loan->term_months }} months).@endif
-                                Run Loans recovers this each due date; the last installment ({{ $loan->maturity_date?->format('d M Y') }}) takes whatever is left.
+                                Run Loans recovers this each due date; the last installment (at maturity) takes whatever is left. It follows the term until you type your own.
                                 Clear it to work out an installment that clears the balance by maturity.
                             </div>
                         </div>
@@ -195,6 +201,11 @@
     jDate.addEventListener('input', () => jTouched = true);
     asAt.addEventListener('input', () => { if (!jTouched) jDate.value = asAt.value; });
 
+    // Installment follows the loan terms (incl. a corrected term) until the user types their own.
+    const inst = form.querySelector('[name=installment]');
+    let instTouched = {{ old('installment') !== null ? 'true' : 'false' }};
+    if (inst) inst.addEventListener('input', () => instTouched = true);
+
     function delta(oldV, newV) {
         const d = newV - oldV;
         if (Math.abs(d) < 0.005) return '<span class="text-muted">no change</span>';
@@ -226,6 +237,13 @@
     }
 
     function render(d) {
+        if (inst && !instTouched && d.terms_installment && Math.abs(Number(inst.value || 0) - d.terms_installment) > 0.005) {
+            inst.value = d.terms_installment;
+            preview();
+            return;
+        }
+        const tn = document.getElementById('lcTermNote');
+        if (tn) tn.textContent = d.term_changed && d.maturity_date ? 'New maturity: ' + fmtDate(d.maturity_date) + '.' : '';
         const msgs = [];
         (d.errors || []).forEach(m => msgs.push('<div class="alert alert-danger small py-2 mb-2"><i class="bi bi-x-octagon me-1"></i>' + esc(m) + '</div>'));
         (d.warnings || []).forEach(m => msgs.push('<div class="alert alert-warning small py-2 mb-2"><i class="bi bi-exclamation-triangle me-1"></i>' + esc(m) + '</div>'));
@@ -267,7 +285,7 @@
             `<div class="small border-bottom py-1 d-flex justify-content-between"><span>${fmtDate(r.date)} <span class="font-monospace text-muted">${esc(r.reference || '')}</span></span><span>principal ${n(r.principal)} · interest ${n(r.interest)}</span></div>`).join('');
 
         const rows = d.installments || [];
-        document.getElementById('lcSchedNote').textContent = rows.length ? rows.length + ' installment' + (rows.length === 1 ? '' : 's') + ' to maturity'
+        document.getElementById('lcSchedNote').textContent = rows.length ? rows.length + ' installment' + (rows.length === 1 ? '' : 's') + ' to maturity' + (d.maturity_date ? ' (' + fmtDate(d.maturity_date) + ')' : '')
             + (d.installment ? ' · ' + n(d.installment) + ' each, last takes the rest' : ' · fitted to maturity') : '';
         document.getElementById('lcSchedule').innerHTML = rows.length ? rows.map(r => `
             <tr><td>${r.installment_no}</td><td class="text-nowrap">${fmtDate(r.due_date)}</td>

@@ -84,8 +84,28 @@ class LoanCorrectionService
             $errors[] = 'The installment must be more than zero (or leave it blank to fit the balance to maturity).';
         }
 
-        // ── 1. New installments ─────────────────────────────────────────────
+        // Term correction (e.g. captured as 6 months but agreed as 8): maturity moves to disbursement + term.
+        // The schedule is worked on a copy with the new term; apply() saves it on the loan.
         $lockedUp = $loan->isLockedUp();
+        $termIn = (int) ($in['term_months'] ?? 0);
+        $oldTerm = (int) $loan->term_months;
+        $newTerm = null;
+        $newMaturity = null;
+        if (!$lockedUp && $termIn > 0 && $termIn !== (int) $loan->term_months && $loan->disbursement_date) {
+            $newTerm = $termIn;
+            $newMaturity = $loan->disbursement_date->copy()->startOfDay()->addMonthsNoOverflow($termIn);
+            if ($termIn % \App\Models\Loan::stepMonthsFor($loan->repayment_frequency) !== 0) {
+                $errors[] = 'The term must be a whole number of repayment periods (' . \App\Models\Loan::stepMonthsFor($loan->repayment_frequency) . ' month steps).';
+            }
+            if ($newMaturity->lte($asAt)) {
+                $errors[] = 'With a term of ' . $termIn . ' months the loan matures on ' . $newMaturity->format('d M Y') . ', on or before the as-at date.';
+            }
+            $loan = clone $loan;
+            $loan->term_months = $newTerm;
+            $loan->maturity_date = $newMaturity;
+        }
+
+        // ── 1. New installments ─────────────────────────────────────────────
         $rows = [];
         $naturalInterest = 0;
         if (!$lockedUp && $loan->disbursement_date) {
@@ -197,6 +217,10 @@ class LoanCorrectionService
             'natural_interest'  => round($naturalInterest, 2),
             'installment'       => $installment,
             'terms_installment' => $this->termsInstallment($loan),
+            'term_months'       => (int) $loan->term_months,
+            'term_changed'      => $newTerm !== null,
+            'old_term'          => $oldTerm,
+            'maturity_date'     => $loan->maturity_date?->toDateString(),
             'installments'      => $rows,
             'replayed'          => $later->map(fn ($r) => [
                 'date' => Carbon::parse($r->payment_date)->toDateString(), 'reference' => $r->reference,
@@ -244,7 +268,7 @@ class LoanCorrectionService
                 'snapshot'             => [
                     // Raw stored values (casting dates through JSON shifts them by the timezone).
                     'loan'      => collect($loan->getAttributes())->only(['outstanding_principal', 'outstanding_interest', 'outstanding_penalty', 'status',
-                        'interest_accrued_to', 'interest_carried', 'installment_amount'])->all(),
+                        'interest_accrued_to', 'interest_carried', 'installment_amount', 'term_months', 'maturity_date'])->all(),
                     // Repayments that existed at correction time: undo is only safe while this set is unchanged.
                     'repayment_ids' => LoanRepayment::where('loan_id', $loan->id)->orderBy('id')->pluck('id')->all(),
                     'schedules' => $loan->schedules()->orderBy('installment_no')->get()
@@ -299,7 +323,7 @@ class LoanCorrectionService
                 'outstanding_interest'  => $plan['new']['interest'],
                 'status'                => $status,
                 'interest_accrued_to'   => null,   // re-based below from the as-at date
-            ]);
+            ] + ($plan['term_changed'] ? ['term_months' => $plan['term_months'], 'maturity_date' => $plan['maturity_date']] : []));
 
             // Day-based interest restarts from the as-at date: the corrected interest is what
             // was owing then (carried), and Run Loans charges days from there.
@@ -311,6 +335,7 @@ class LoanCorrectionService
                 . number_format($plan['old']['principal'], 2) . ' → ' . number_format($plan['new']['principal'], 2)
                 . ', interest ' . number_format($plan['old']['interest'], 2) . ' → ' . number_format($plan['new']['interest'], 2)
                 . ($plan['installment'] !== null ? ', installment ' . number_format($plan['installment'], 2) : '')
+                . ($plan['term_changed'] ? ", term {$plan['old_term']} → {$plan['term_months']} months (maturity {$plan['maturity_date']})" : '')
                 . ". Reason: {$reason}");
 
             return $correction;

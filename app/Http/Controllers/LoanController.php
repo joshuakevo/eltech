@@ -318,8 +318,9 @@ class LoanController extends Controller
             'journal_date'      => 'nullable|date',
             'offset_account_id' => 'nullable|integer',
             'no_journal'        => 'nullable|boolean',
+            'term_months'       => 'nullable|integer|min:1|max:600',
         ]);
-        return $request->only(['as_at_date', 'principal', 'interest', 'installment', 'journal_date', 'offset_account_id', 'no_journal']);
+        return $request->only(['as_at_date', 'principal', 'interest', 'installment', 'journal_date', 'offset_account_id', 'no_journal', 'term_months']);
     }
 
     /** JSON preview of a correction (nothing is saved). */
