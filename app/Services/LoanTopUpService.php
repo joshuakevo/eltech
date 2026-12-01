@@ -71,7 +71,7 @@ class LoanTopUpService
                 'schedule'    => $after->schedules->sortBy('installment_no')->map(fn ($s) => [
                     'no' => $s->installment_no, 'due' => Carbon::parse($s->due_date)->format('d M Y'),
                     'principal' => (float) $s->principal_due, 'interest' => (float) $s->interest_due,
-                    'penalty' => max(0, (float) $s->penalty_charged - (float) $s->penalty_paid),
+                    'penalty' => max(0, (float) $s->penalty_charged - (float) $s->penalty_paid - (float) $s->penalty_waived),
                     'total' => (float) $s->total_due, 'balance' => (float) $s->balance_after,
                 ])->values()->all(),
             ];
@@ -110,7 +110,7 @@ class LoanTopUpService
 
             $balance     = round((float) $loan->outstanding_principal, 2);
             $interestOwed = round(max(0, (float) $loan->outstanding_interest), 2);
-            $penalty     = round($loan->schedules()->get()->sum(fn ($s) => max(0, (float) $s->penalty_charged - (float) $s->penalty_paid)), 2);
+            $penalty     = round($loan->schedules()->get()->sum(fn ($s) => max(0, (float) $s->penalty_charged - (float) $s->penalty_paid - (float) $s->penalty_waived)), 2);
             $amount      = $v['amount'];
             $newPrincipal = round($balance + $amount, 2);
 
@@ -195,7 +195,7 @@ class LoanTopUpService
             // Unpaid penalties stay owed: on the first new installment
             if ($penalty > 0) {
                 $first = LoanSchedule::where('loan_id', $loan->id)->orderBy('installment_no')->first();
-                $first?->forceFill(['penalty_charged' => $penalty, 'penalty_paid' => 0, 'penalty_charged_on' => $date->toDateString(), 'penalty_source' => 'topup'])->save();
+                $first?->forceFill(['penalty_charged' => $penalty, 'penalty_paid' => 0, 'penalty_waived' => 0, 'penalty_charged_on' => $date->toDateString(), 'penalty_source' => 'topup'])->save();
             }
             $topUp->save();
 

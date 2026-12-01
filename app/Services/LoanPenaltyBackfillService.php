@@ -199,7 +199,7 @@ class LoanPenaltyBackfillService
             foreach (\App\Models\LoanOverduePenalty::where('source', 'backfill')->get() as $op) {
                 // always on the loan's last installment (schedule ids change when Run Loans undo restores a snapshot)
                 $s = LoanSchedule::where('loan_id', $op->loan_id)->orderByDesc('installment_no')->first();
-                if ($s && (float) $s->penalty_charged - $op->amount + 0.005 < (float) $s->penalty_paid) {
+                if ($s && (float) $s->penalty_charged - $op->amount + 0.005 < (float) $s->penalty_paid + (float) $s->penalty_waived) {
                     continue;   // already paid — keep it
                 }
                 if ($s) {

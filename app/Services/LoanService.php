@@ -466,11 +466,11 @@ class LoanService
             $bfPaid = round(min($penaltyPaid, max(0, (float) $loan->penalty_brought_forward)), 2);
             $left = round($penaltyPaid - $bfPaid, 2);
             if ($left > 0) {
-                foreach ($loan->schedules()->whereColumn('penalty_charged', '>', 'penalty_paid')->orderBy('installment_no')->get() as $s) {
+                foreach ($loan->schedules()->whereRaw('penalty_charged > penalty_paid + penalty_waived')->orderBy('installment_no')->get() as $s) {
                     if ($left <= 0) {
                         break;
                     }
-                    $pay = round(min($left, (float) $s->penalty_charged - (float) $s->penalty_paid), 2);
+                    $pay = round(min($left, (float) $s->penalty_charged - (float) $s->penalty_paid - (float) $s->penalty_waived), 2);
                     $s->update(['penalty_paid' => round((float) $s->penalty_paid + $pay, 2)]);
                     $left = round($left - $pay, 2);
                 }
@@ -598,7 +598,7 @@ class LoanService
         $schedules = $loan->schedules()
             ->where(fn ($q) => $q
                 // charged (late / short / overdue periods) and not fully paid — owed even after the installment itself is paid
-                ->where(fn ($c) => $c->whereColumn('penalty_charged', '>', 'penalty_paid')
+                ->where(fn ($c) => $c->whereRaw('penalty_charged > penalty_paid + penalty_waived')
                     ->where(fn ($d) => $d->whereNull('penalty_charged_on')->orWhere('penalty_charged_on', '<=', $asOf)))
                 // overdue and unpaid, not charged yet (charged when the late payment / run comes);
                 // installments up to the transfer belong to the old system
@@ -612,7 +612,7 @@ class LoanService
         $breakdown = [];
         foreach ($schedules as $schedule) {
             $breakdown[$schedule->id] = (float) $schedule->penalty_charged > 0
-                ? round((float) $schedule->penalty_charged - (float) $schedule->penalty_paid, 2)
+                ? round((float) $schedule->penalty_charged - (float) $schedule->penalty_paid - (float) $schedule->penalty_waived, 2)
                 : $this->penaltyFor($loan, $schedule, $tiers);
         }
 

@@ -76,7 +76,7 @@ class LoanReportController extends Controller
 
         $loans = Loan::with('client.relationshipManager', 'client.segment', 'product')
             ->where(fn ($q) => $q->whereIn('status', ['active', 'defaulted'])->orWhereIn('id', $paidInRange->keys())->orWhere('penalty_brought_forward', '>', 0)
-                ->orWhereHas('schedules', fn ($s) => $s->whereColumn('penalty_charged', '>', 'penalty_paid')))
+                ->orWhereHas('schedules', fn ($s) => $s->whereRaw('penalty_charged > penalty_paid + penalty_waived')))
             ->when($request->search, fn ($q) => $q->where(fn ($q2) => $q2->where('loan_number', 'like', "%{$request->search}%")
                 ->orWhereHas('client', fn ($c) => $c->where('name', 'like', "%{$request->search}%"))))
             ->when($request->rm_id, fn ($q) => $q->whereHas('client', fn ($c) => $c->where('relationship_manager_id', $request->rm_id)))
