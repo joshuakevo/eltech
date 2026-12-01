@@ -231,6 +231,13 @@ Route::middleware('auth')->group(function () {
 
     // ── Journal Entries ───────────────────────────────────────────────
     // NOTE: specific routes (create) must come before wildcard ({transaction})
+    // Change the payment account (cash / bank / mobile money) on posted journals — account only, amounts unchanged
+    Route::get('transactions/payment-account', [\App\Http\Controllers\PaymentAccountChangeController::class, 'index'])
+        ->name('transactions.payment-account')->middleware('permission:create transactions');
+    Route::post('transactions/payment-account', [\App\Http\Controllers\PaymentAccountChangeController::class, 'bulk'])
+        ->name('transactions.payment-account.bulk')->middleware('permission:create transactions');
+    Route::patch('transaction-lines/{line}/payment-account', [\App\Http\Controllers\PaymentAccountChangeController::class, 'update'])
+        ->name('transactions.payment-account.line')->middleware('permission:create transactions');
     Route::get('transactions/create', [TransactionController::class, 'create'])
         ->name('transactions.create')->middleware('permission:create transactions');
     Route::post('transactions', [TransactionController::class, 'store'])

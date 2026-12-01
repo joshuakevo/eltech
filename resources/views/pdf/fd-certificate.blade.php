@@ -138,7 +138,7 @@
                 $_kind  = $_placement ? 'Investment Placement' : 'Fixed Deposit';
             @endphp
             <div class="logo-band">@if($_logo && file_exists(public_path($_logo)))<img src="{{ public_path($_logo) }}">@else<span class="org-text">{{ $_org }}</span>@endif</div>
-            <div class="org-sub">Trusted Financial Services &mdash; Certificate of {{ $_kind }}</div>
+            <div class="org-sub">Certificate of {{ $_kind }}</div>
             <div class="cert-title">{{ $_kind }} Certificate</div>
             <div class="cert-subtitle">This certifies that the following {{ $_placement ? 'placement' : 'deposit' }} has been received and accepted</div>
         </div>
@@ -247,12 +247,6 @@
             </tr>
         </table>
 
-        {{-- Footer --}}
-        <div class="cert-footer">
-            This certificate is computer-generated and valid without a signature. &bull;
-            Deposit Number: {{ $fixedDeposit->deposit_number }} &bull;
-            Printed: {{ now()->format('d M Y H:i') }}
-        </div>
 
     </div>
 </div>

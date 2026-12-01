@@ -116,6 +116,29 @@
                     </tfoot>
                 </table>
                 @can('create transactions')
+                @php
+                    $_pa = app(\App\Services\PaymentAccountChangeService::class);
+                    $_payLines = $transaction->lines->filter(fn ($l) => $l->account && $_pa->isPaymentAccount($l->account));
+                @endphp
+                @if($_payLines->isNotEmpty() && !$transaction->isReversed() && !$transaction->isReversal())
+                    @php $_payAccounts = $_pa->paymentAccounts(); @endphp
+                    @foreach($_payLines as $pl)
+                    <form method="POST" action="{{ route('transactions.payment-account.line', $pl) }}" class="d-flex flex-wrap align-items-center gap-2 mb-2 small"
+                          onsubmit="return confirm('Move this line to the chosen payment account? Amounts and member records stay the same.')">
+                        @csrf @method('PATCH')
+                        <span class="text-muted"><i class="bi bi-wallet2 me-1"></i>Paid {{ $pl->debit > 0 ? 'into' : 'from' }}
+                            <strong>{{ $pl->account->account_code }} {{ $pl->account->account_name }}</strong> ({{ number_format($pl->debit + $pl->credit, $dp) }}) — change to:</span>
+                        <select name="account_id" class="form-select form-select-sm" style="width:auto" required>
+                            @foreach($_payAccounts as $acc)
+                                <option value="{{ $acc->id }}" @selected((int) $acc->id === (int) $pl->account_id)>{{ $acc->account_code }} — {{ $acc->account_name }}</option>
+                            @endforeach
+                        </select>
+                        <button class="btn btn-sm btn-outline-primary">Change account</button>
+                    </form>
+                    @endforeach
+                    <div class="small text-muted mb-3">Changes only the cash / bank / mobile money account — amounts, the loan and the member's records are untouched.
+                        Many at once: <a href="{{ route('transactions.payment-account') }}">Change Payment Account</a>.</div>
+                @endif
                 @php $taggable = $transaction->lines->whereNull('client_id'); @endphp
                 @if($taggable->isNotEmpty())
                 <form method="POST" action="{{ route('segments.assign') }}" class="d-flex flex-wrap align-items-center gap-2 mb-3 small">

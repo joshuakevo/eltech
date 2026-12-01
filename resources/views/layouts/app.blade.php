@@ -467,7 +467,7 @@
             </a>
             @endcan
             @can('view transactions')
-            <a href="{{ route('transactions.index') }}" class="nav-link-item {{ request()->routeIs('transactions.*') ? 'active' : '' }}">
+            <a href="{{ route('transactions.index') }}" class="nav-link-item {{ request()->routeIs('transactions.*') && !request()->routeIs('transactions.payment-account*') ? 'active' : '' }}">
                 <i class="bi bi-arrow-left-right"></i> Journal Entries
             </a>
             @endcan
@@ -479,6 +479,11 @@
             @can('view transactions')
             <a href="{{ route('segments.check') }}" class="nav-link-item {{ request()->routeIs('segments.*') ? 'active' : '' }}">
                 <i class="bi bi-tags"></i> Segment Check
+            </a>
+            @endcan
+            @can('create transactions')
+            <a href="{{ route('transactions.payment-account') }}" class="nav-link-item {{ request()->routeIs('transactions.payment-account*') ? 'active' : '' }}">
+                <i class="bi bi-wallet2"></i> Change Payment Account
             </a>
             @endcan
             @can('run savings interest')
