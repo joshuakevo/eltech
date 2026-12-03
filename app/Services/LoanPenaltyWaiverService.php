@@ -89,6 +89,9 @@ class LoanPenaltyWaiverService
             AuditLog::record('loan_penalty_waived', "Waived penalty " . number_format($total, 2) . " on {$loan->loan_number} (installments "
                 . implode(', ', array_column($lines, 'installment_no')) . "). Reason: {$reason}", 'loans');
 
+            // Waiving the last thing owed closes the loan
+            $this->loans->closeIfSettled($loan->fresh(), $date);
+
             return $waiver;
         });
     }
@@ -125,7 +128,11 @@ class LoanPenaltyWaiverService
                 $s->forceFill($fill)->save();
             }
             $loan = Loan::whereKey($waiver->loan_id)->lockForUpdate()->first();
-            $loan->forceFill(['outstanding_penalty' => round((float) $loan->outstanding_penalty + (float) $waiver->amount, 2)])->save();
+            $fill = ['outstanding_penalty' => round((float) $loan->outstanding_penalty + (float) $waiver->amount, 2)];
+            if ($loan->status === 'closed') {
+                $fill['status'] = $loan->isLockedUp() ? 'defaulted' : 'active';   // the penalty is owed again
+            }
+            $loan->forceFill($fill)->save();
             $waiver->update(['status' => 'reversed', 'reversed_at' => now(), 'reversed_by' => auth()->id()]);
             AuditLog::record('loan_penalty_waiver_undone', 'Undid penalty waiver of ' . number_format($waiver->amount, 2) . " on {$loan->loan_number}", 'loans');
         });

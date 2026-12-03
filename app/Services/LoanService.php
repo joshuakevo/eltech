@@ -345,6 +345,32 @@ class LoanService
         return round($principal + $interest + $penalty, 2);
     }
 
+    /**
+     * Close an active / defaulted (incl. Locked-Up) loan that owes nothing — principal, charged interest and penalty
+     * (incl. brought forward, net of waivers) all 0 by amountOwed(). A stale outstanding_penalty is cleared with it.
+     * Returns true when the loan was closed (or, with $dryRun, would be).
+     */
+    public function closeIfSettled(Loan $loan, ?string $date = null, bool $dryRun = false): bool
+    {
+        if (!in_array($loan->status, ['active', 'defaulted'], true)) {
+            return false;
+        }
+        if ($this->amountOwed($loan, $date ?? now()->toDateString()) > 0.01) {
+            return false;
+        }
+        if (!$dryRun) {
+            $fill = ['status' => 'closed', 'outstanding_penalty' => 0];
+            if ((float) $loan->outstanding_principal <= 0.01) {
+                $fill['outstanding_principal'] = 0;
+            }
+            if ((float) $loan->outstanding_interest <= 0.01) {
+                $fill['outstanding_interest'] = 0;
+            }
+            $loan->forceFill($fill)->save();
+        }
+        return true;
+    }
+
     public function processRepayment(Loan $loan, array $data): LoanRepayment
     {
         return DB::transaction(function () use ($loan, $data) {

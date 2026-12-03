@@ -191,17 +191,18 @@ class ReconcileData extends Command
                 $this->ok++;
             }
 
-            // Auto-close if nothing outstanding
-            if ($correctPrincipal <= 0 && $correctInterest <= 0 && (float) $loan->outstanding_penalty <= 0) {
-                if ($loan->status !== 'closed') {
-                    $this->warn("  [LOAN] #{$loan->loan_number} should be closed (zero outstanding)");
-                    $updates['status'] = 'closed';
-                    $this->fixed++;
-                }
-            }
-
             if ($updates && !$this->dryRun) {
                 $loan->update($updates);
+            }
+
+            // Auto-close when nothing is owed — judged like a repayment (amountOwed: principal, charged interest,
+            // penalty actually owed incl. b/f net of waivers), not by the stored outstanding_penalty, which goes stale.
+            if ($correctPrincipal <= 0.01 && $correctInterest <= 0.01) {
+                $check = $this->dryRun ? $loan->forceFill($updates) : $loan->fresh();
+                if (app(\App\Services\LoanService::class)->closeIfSettled($check, null, $this->dryRun)) {
+                    $this->warn("  [LOAN] #{$loan->loan_number} closed (nothing owed)");
+                    $this->fixed++;
+                }
             }
         });
     }
