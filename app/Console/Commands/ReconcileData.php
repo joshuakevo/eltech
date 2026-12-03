@@ -141,10 +141,14 @@ class ReconcileData extends Command
             $scheduleRemaining = DB::table('loan_schedules')
                 ->where('loan_id', $loan->id)
                 ->whereIn('status', ['pending', 'partial', 'overdue'])
-                ->selectRaw('COALESCE(SUM(principal_due - principal_paid), 0) as rem, COUNT(*) as cnt')
+                ->selectRaw('COALESCE(SUM(principal_due - principal_paid), 0) as rem')
                 ->first();
+            // A fully paid schedule has no open rows but is still the source of truth (0 left) — never fall
+            // back to principal − repayments for it: that ignores balance corrections / transfers and reopens
+            // closed loans (LN-NK00144: 50,000,000 − 30,230,558 repaid after its 31/07 correction).
+            $hasSchedule = DB::table('loan_schedules')->where('loan_id', $loan->id)->exists();
 
-            if ($scheduleRemaining && $scheduleRemaining->cnt > 0) {
+            if ($hasSchedule) {
                 $correctPrincipal = max(0, (float) $scheduleRemaining->rem);
 
                 // Interest = sum of (interest_due - interest_paid) across unpaid/partial schedules.
@@ -163,8 +167,9 @@ class ReconcileData extends Command
                 // No schedule rows to reconcile against (e.g. opening-balance/locked-up
                 // loans imported directly with a manually-set outstanding_interest and
                 // never disbursed through the normal flow) -- leave both figures as-is
-                // rather than zeroing interest out.
-                $correctPrincipal = max(0, $loan->principal - $loan->repayments()->sum('principal_paid'));
+                // rather than zeroing interest out. (principal − repayments is wrong here too:
+                // a locked-up loan keeps its original principal across corrections / transfers.)
+                $correctPrincipal = (float) $loan->outstanding_principal;
                 $correctInterest  = (float) $loan->outstanding_interest;
             }
 
