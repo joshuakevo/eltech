@@ -198,13 +198,17 @@ class PayrollController extends Controller {
         $totalNet   = 0;
         $totalStaffSavings = 0;
 
-        $add = function (string $code, float $debit, float $credit, string $description) use (&$byCode) {
+        // Expense / lunch lines are kept per employee and tagged to the employee's client, so each one counts
+        // under that staff member's segment; liabilities stay one line per account.
+        $add = function (string $code, float $debit, float $credit, string $description, ?int $clientId = null, ?string $who = null) use (&$byCode) {
             if (round($debit, 2) == 0 && round($credit, 2) == 0) {
                 return;
             }
-            $byCode[$code] ??= ['debit' => 0, 'credit' => 0, 'description' => $description];
-            $byCode[$code]['debit']  += $debit;
-            $byCode[$code]['credit'] += $credit;
+            $key = $code . '|' . ($clientId ?: '');
+            $byCode[$key] ??= ['code' => $code, 'client_id' => $clientId, 'debit' => 0, 'credit' => 0,
+                'description' => $description . ($clientId && $who ? " — {$who}" : '')];
+            $byCode[$key]['debit']  += $debit;
+            $byCode[$key]['credit'] += $credit;
         };
 
         foreach ($payroll->items as $item) {
@@ -245,12 +249,13 @@ class PayrollController extends Controller {
             $expenseCode = Employee::PAY_TYPE_EXPENSE_ACCOUNTS[$payType] ?? Employee::PAY_TYPE_EXPENSE_ACCOUNTS['salary'];
             $gross       = (float) $item->basic_salary + (float) $item->allowances;
 
-            $add($expenseCode, $gross, 0, Employee::payTypeLabel($payType) . " — gross pay");
-            $add(PayrollItem::GL_NSSF_EXPENSE, (float) $item->nssf_employer, 0, 'Employer NSSF 10%');
-            $add(PayrollItem::GL_TRANSPORT, (float) $item->transport, 0, 'Staff transport');
+            $staffClient = (int) ($item->employee?->client_id ?: $item->savingsAccount?->client_id) ?: null;
+            $add($expenseCode, $gross, 0, Employee::payTypeLabel($payType) . " — gross pay", $staffClient, $name);
+            $add(PayrollItem::GL_NSSF_EXPENSE, (float) $item->nssf_employer, 0, 'Employer NSSF 10%', $staffClient, $name);
+            $add(PayrollItem::GL_TRANSPORT, (float) $item->transport, 0, 'Staff transport', $staffClient, $name);
             $add(PayrollItem::GL_NSSF_LIABILITY, 0, (float) $item->nssf_employee + (float) $item->nssf_employer, 'NSSF 5% employee + 10% employer');
             $add(PayrollItem::GL_PAYE_LIABILITY, 0, (float) $item->paye, 'PAYE deducted');
-            $add(PayrollItem::GL_LUNCH_INCOME, 0, (float) $item->lunch, 'Lunch deducted');
+            $add(PayrollItem::GL_LUNCH_INCOME, 0, (float) $item->lunch, 'Lunch deducted', $staffClient, $name);
             $totalStaffSavings += (float) $item->staff_savings;
         }
 
@@ -272,12 +277,13 @@ class PayrollController extends Controller {
             }
         }
 
-        ksort($byCode);
-        $accounts = Account::whereIn('account_code', array_keys($byCode))->get()->keyBy('account_code');
+        uasort($byCode, fn ($a, $b) => [$a['code'], $a['description']] <=> [$b['code'], $b['description']]);
+        $accounts = Account::whereIn('account_code', array_unique(array_column($byCode, 'code')))->get()->keyBy('account_code');
         $lines = [];
         // Debits first, then credits -- reads like a normal journal.
         foreach ([true, false] as $debitSide) {
-            foreach ($byCode as $code => $row) {
+            foreach ($byCode as $row) {
+                $code = $row['code'];
                 if (($row['debit'] > 0) !== $debitSide) {
                     continue;
                 }
@@ -289,6 +295,7 @@ class PayrollController extends Controller {
                 $lines[] = [
                     'account_id'  => $account->id,
                     'account'     => $account,
+                    'client_id'   => $row['client_id'],
                     'debit'       => round($row['debit'], 2),
                     'credit'      => round($row['credit'], 2),
                     'description' => "{$row['description']} — {$payroll->run_number}",
@@ -356,6 +363,7 @@ class PayrollController extends Controller {
             if ($journal['total_debit'] > 0) {
                 $journalLines = array_map(fn ($l) => [
                     'account_id'  => $l['account_id'],
+                    'client_id'   => $l['client_id'] ?? null,
                     'debit'       => $l['debit'],
                     'credit'      => $l['credit'],
                     'description' => $l['description'],

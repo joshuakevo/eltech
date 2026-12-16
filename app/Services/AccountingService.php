@@ -370,9 +370,10 @@ class AccountingService
      */
     /**
      * The segment each line belongs to (keyed like $lines; null = no segment), in this order:
-     *  1. the member it is for — the line's client, or the client of the loan / savings account / deposit / share it posts to
+     *  1. the line's own member (client_id)
      *  2. the segment picked on the line (manual journals, or set afterwards on the journal page / Segment Check)
-     *  3. the account's default segment (Chart of Accounts)
+     *  3. the member the journal is for (loan / savings / deposit / share / group client, or the one member a journal's lines are tagged to)
+     *  4. the account's default segment (Chart of Accounts; income / expense accounts default to KDF)
      * $lines need: account_id, client_id, segment_id, transaction_id, module, module_id.
      */
     public function segmentsForLines($lines): array
@@ -384,10 +385,15 @@ class AccountingService
 
         $out = [];
         foreach ($lines as $i => $line) {
-            $clientId = $line->client_id ?: ($clientByTransaction[$line->transaction_id] ?? null);
-            $out[$i] = $clientId
-                ? ($clientSegment[$clientId] ?? null)
-                : ($line->segment_id ?: ($accountSegment[$line->account_id] ?? null));
+            // 1. the line's own member, 2. a segment picked on the line, 3. the member the journal is for,
+            // 4. the account's default segment
+            $journalClient = $clientByTransaction[$line->transaction_id] ?? null;
+            $out[$i] = match (true) {
+                (bool) $line->client_id  => $clientSegment[$line->client_id] ?? null,
+                (bool) $line->segment_id => $line->segment_id,
+                (bool) $journalClient    => $clientSegment[$journalClient] ?? null,
+                default                  => $accountSegment[$line->account_id] ?? null,
+            };
             $out[$i] = $out[$i] ? (int) $out[$i] : null;
         }
         return $out;
@@ -406,6 +412,8 @@ class AccountingService
                 'loan'          => Loan::whereIn('id', $moduleIds)->pluck('client_id', 'id'),
                 'fixed_deposit' => FixedDeposit::withTrashed()->whereIn('id', $moduleIds)->pluck('client_id', 'id'),
                 'member_share'  => MemberShare::whereIn('id', $moduleIds)->pluck('client_id', 'id'),
+                // Group journals (deposits, withdrawals, fees, interest): the group's own client record
+                'groups'        => \App\Models\Group::whereIn('id', $moduleIds)->whereNotNull('client_id')->pluck('client_id', 'id'),
                 default         => collect(),
             };
 
@@ -415,6 +423,26 @@ class AccountingService
                     $map->has($row->module_id) => $map->get($row->module_id),
                     default => null,
                 };
+            }
+        }
+
+        // A journal about one member (e.g. a manual "Account closure" whose savings line is tagged to the member):
+        // its untagged lines count under that member. Not for payroll, which pays many employees.
+        $open = collect($result)->filter(fn ($c) => $c === null)->keys()
+            ->merge($lines->pluck('transaction_id')->unique()->diff(array_keys($result)))
+            ->unique()->values();
+        if ($open->isNotEmpty()) {
+            $single = \Illuminate\Support\Facades\DB::table('transaction_lines')
+                ->join('transactions', 'transactions.id', '=', 'transaction_lines.transaction_id')
+                ->whereIn('transaction_lines.transaction_id', $open)
+                ->whereNotNull('transaction_lines.client_id')
+                ->where(fn ($q) => $q->whereNull('transactions.module')->orWhere('transactions.module', '!=', 'payroll'))
+                ->groupBy('transaction_lines.transaction_id')
+                ->havingRaw('COUNT(DISTINCT transaction_lines.client_id) = 1')
+                ->selectRaw('transaction_lines.transaction_id, MIN(transaction_lines.client_id) as client_id')
+                ->pluck('client_id', 'transaction_id');
+            foreach ($single as $txId => $clientId) {
+                $result[$txId] = (int) $clientId;
             }
         }
 

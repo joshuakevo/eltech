@@ -362,16 +362,16 @@ class SavingsInterestRunService
             $dateLabel = Carbon::parse($periodEnd)->format('d M Y');
             $payableId = $rows->contains(fn ($r) => $r['accrue']) ? $this->payableAccountId() : null;
             $lines = [];
-            if ($total > 0) {
-                $lines[] = [
-                    'account_id'  => $expenseId,
-                    'debit'       => $total,
-                    'credit'      => 0,
-                    'description' => "Interest on {$product->name} to {$dateLabel} ({$rows->count()} accounts)",
-                ];
-            }
             foreach ($rows as $r) {
                 if ($r['interest'] > 0) {
+                    // Expense per member, so each member's interest counts under their segment
+                    $lines[] = [
+                        'account_id'  => $expenseId,
+                        'client_id'   => $r['account']->client_id,
+                        'debit'       => $r['interest'],
+                        'credit'      => 0,
+                        'description' => "Interest on {$product->name} to {$dateLabel} - {$r['account']->account_number}",
+                    ];
                     $lines[] = [
                         'account_id'  => $r['accrue'] ? $payableId : $product->savings_liability_account_id,
                         'client_id'   => $r['account']->client_id,
