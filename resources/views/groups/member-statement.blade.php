@@ -20,30 +20,31 @@
     </a>
 </div>
 
-{{-- Summary cards --}}
+{{-- Summary cards (for the chosen period when From / To is set) --}}
+@php $inPeriod = ($s['from'] || $s['to']) ? ' (period)' : ''; @endphp
 <div class="row g-3 mb-4">
     <div class="col-6 col-md-3">
         <div class="stat-card text-center">
-            <div class="text-muted small">Current Balance</div>
-            <div class="fw-bold fs-5 text-primary font-monospace">{{ number_format($member->balance, 0) }}</div>
+            <div class="text-muted small">{{ $s['to'] ? 'Balance at ' . \Carbon\Carbon::parse($s['to'])->format('d M Y') : 'Current Balance' }}</div>
+            <div class="fw-bold fs-5 text-primary font-monospace">{{ number_format($s['closing'], 0) }}</div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="stat-card text-center">
-            <div class="text-muted small">Total Deposited</div>
-            <div class="fw-bold fs-5 text-success font-monospace">{{ number_format($totalDeposited, 0) }}</div>
+            <div class="text-muted small">Total Deposited{{ $inPeriod }}</div>
+            <div class="fw-bold fs-5 text-success font-monospace">{{ number_format($s['deposits'], 0) }}</div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="stat-card text-center">
-            <div class="text-muted small">Total Withdrawn / Transferred</div>
-            <div class="fw-bold fs-5 text-danger font-monospace">{{ number_format($totalWithdrawn, 0) }}</div>
+            <div class="text-muted small">Total Withdrawn / Transferred{{ $inPeriod }}</div>
+            <div class="fw-bold fs-5 text-danger font-monospace">{{ number_format($s['withdrawals'], 0) }}</div>
         </div>
     </div>
     <div class="col-6 col-md-3">
         <div class="stat-card text-center">
-            <div class="text-muted small">Interest Earned</div>
-            <div class="fw-bold fs-5 text-info font-monospace">{{ number_format($totalInterest, 0) }}</div>
+            <div class="text-muted small">Interest Earned{{ $inPeriod }}</div>
+            <div class="fw-bold fs-5 text-info font-monospace">{{ number_format($s['interest'], 0) }}</div>
         </div>
     </div>
 </div>
@@ -76,11 +77,21 @@
     </div>
 </div>
 
-{{-- Transaction history --}}
+{{-- Statement: oldest first, opening balance, running balance (like a savings statement) --}}
 <div class="card">
-    <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
-        <span><i class="bi bi-clock-history me-1 text-muted"></i>Transaction History</span>
-        <span class="text-muted small fw-normal">{{ $transactions->total() }} records</span>
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="fw-semibold"><i class="bi bi-clock-history me-1 text-muted"></i>Transaction History
+            <span class="text-muted small fw-normal ms-1">{{ $s['rows']->count() }} record(s)</span></span>
+        <form method="GET" class="d-flex align-items-center gap-2 flex-wrap">
+            <label class="small text-muted mb-0">From</label>
+            <input type="date" name="from" value="{{ $s['from'] }}" class="form-control form-control-sm" style="width:auto">
+            <label class="small text-muted mb-0">To</label>
+            <input type="date" name="to" value="{{ $s['to'] }}" class="form-control form-control-sm" style="width:auto">
+            <button class="btn btn-sm btn-outline-primary">Show</button>
+            @if($s['from'] || $s['to'])
+                <a href="{{ route('groups.members.statement', [$group, $member]) }}" class="btn btn-sm btn-link">All</a>
+            @endif
+        </form>
     </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
@@ -90,14 +101,20 @@
                     <th>Type</th>
                     <th>Posting</th>
                     <th>Notes</th>
-                    <th class="text-end">Amount</th>
-                    <th class="text-end pe-3">Balance After</th>
+                    <th class="text-end">Money In</th>
+                    <th class="text-end">Money Out</th>
+                    <th class="text-end pe-3">Balance</th>
                 </tr>
             </thead>
             <tbody>
-            @forelse($transactions as $tx)
+            <tr class="table-light fw-semibold">
+                <td class="ps-3 text-nowrap">{{ $s['from'] ? \Carbon\Carbon::parse($s['from'])->format('d M Y') : optional($s['rows']->first())->transaction_date?->format('d M Y') }}</td>
+                <td colspan="5">Opening balance{{ $s['from'] ? '' : ' (brought forward)' }}</td>
+                <td class="text-end font-monospace pe-3">{{ number_format($s['opening'], 0) }}</td>
+            </tr>
+            @forelse($s['rows'] as $tx)
             @php
-                $isOut = in_array($tx->type, ['withdrawal', 'transfer_out']);
+                $isOut = $tx->is_out;
                 $cls = match($tx->type) {
                     'deposit'      => 'bg-success',
                     'withdrawal'   => 'bg-danger',
@@ -107,33 +124,28 @@
                 };
             @endphp
             <tr>
-                <td class="ps-3">{{ $tx->transaction_date->format('d M Y') }}</td>
+                <td class="ps-3 text-nowrap">{{ $tx->transaction_date->format('d M Y') }}</td>
                 <td><span class="badge {{ $cls }}">{{ $tx->type === 'transfer_out' ? 'Transfer Out' : ucfirst($tx->type) }}</span></td>
                 <td class="text-muted small">{{ ucfirst(str_replace('_', ' ', $tx->posting_type ?? '—')) }}</td>
                 <td class="text-muted small">{{ $tx->notes ?? '—' }}</td>
-                <td class="text-end fw-semibold font-monospace {{ $isOut ? 'text-danger' : 'text-success' }}">
-                    {{ $isOut ? '-' : '+' }}{{ number_format($tx->amount, 0) }}
-                </td>
-                <td class="text-end font-monospace pe-3">{{ number_format($tx->balance_after, 0) }}</td>
+                <td class="text-end font-monospace text-success">{{ $isOut ? '' : number_format($tx->amount, 0) }}</td>
+                <td class="text-end font-monospace text-danger">{{ $isOut ? number_format($tx->amount, 0) : '' }}</td>
+                <td class="text-end font-monospace pe-3">{{ number_format($tx->running, 0) }}</td>
             </tr>
             @empty
-            <tr><td colspan="6" class="text-center text-muted py-4">No transactions yet.</td></tr>
+            <tr><td colspan="7" class="text-center text-muted py-4">No transactions in this period.</td></tr>
             @endforelse
             </tbody>
-            @if($transactions->isNotEmpty())
             <tfoot class="table-light fw-semibold small">
                 <tr>
-                    <td colspan="4" class="ps-3">Closing Balance</td>
-                    <td></td>
-                    <td class="text-end pe-3 text-primary font-monospace">{{ number_format($member->balance, 0) }}</td>
+                    <td colspan="4" class="ps-3">Closing balance{{ $s['to'] ? ' at ' . \Carbon\Carbon::parse($s['to'])->format('d M Y') : '' }}</td>
+                    <td class="text-end font-monospace text-success">{{ number_format($s['deposits'] + $s['interest'], 0) }}</td>
+                    <td class="text-end font-monospace text-danger">{{ number_format($s['withdrawals'], 0) }}</td>
+                    <td class="text-end pe-3 text-primary font-monospace">{{ number_format($s['closing'], 0) }}</td>
                 </tr>
             </tfoot>
-            @endif
         </table>
     </div>
-    @if($transactions->hasPages())
-    <div class="card-footer">{{ $transactions->withQueryString()->links() }}</div>
-    @endif
 </div>
 
 @endsection

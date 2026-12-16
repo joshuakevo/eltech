@@ -653,6 +653,40 @@ class GroupService
     }
 
     /**
+     * One member's statement like a savings statement: oldest first, an opening balance (brought forward before
+     * $from, or the balance the member had before their first recorded transaction), a running balance per row and
+     * the closing balance. Anchored on the member's current balance and walked back, so it always agrees with the
+     * system — the stored balance_after on each row is not used (it is wrong for back-dated entries).
+     * Rows get ->running and ->is_out set.
+     */
+    public function memberStatement(GroupMember $member, ?string $from = null, ?string $to = null): array
+    {
+        $sign = fn ($t) => in_array($t->type, ['deposit', 'interest'], true) ? (float) $t->amount : -(float) $t->amount;
+        // Month-end interest is worked on the day's closing balance, so it comes last on its date
+        $all = GroupTransaction::where('group_id', $member->group_id)->where('member_id', $member->id)
+            ->orderBy('transaction_date')->orderByRaw("type = 'interest'")->orderBy('id')->get();
+        $after  = $all->filter(fn ($t) => $to && $t->transaction_date->toDateString() > $to);
+        $period = $all->filter(fn ($t) => (!$from || $t->transaction_date->toDateString() >= $from)
+            && (!$to || $t->transaction_date->toDateString() <= $to))->values();
+
+        $closing = round((float) $member->balance - $after->sum($sign), 2);
+        $opening = round($closing - $period->sum($sign), 2);
+        $running = $opening;
+        foreach ($period as $t) {
+            $running = round($running + $sign($t), 2);
+            $t->running = $running;
+            $t->is_out  = $sign($t) < 0;
+        }
+
+        return [
+            'from' => $from, 'to' => $to, 'opening' => $opening, 'closing' => $closing, 'rows' => $period,
+            'deposits'    => round($period->where('type', 'deposit')->sum('amount'), 2),
+            'interest'    => round($period->where('type', 'interest')->sum('amount'), 2),
+            'withdrawals' => round($period->filter(fn ($t) => !in_array($t->type, ['deposit', 'interest'], true))->sum('amount'), 2),
+        ];
+    }
+
+    /**
      * Group statement for a period. Money in: deposit, interest; money out: withdrawal, transfer_out
      * (anything else counts as out). Balances are anchored on today's balances (members' balance,
      * pooled groups' pool_balance) and walked back, so closing figures always agree with the system.

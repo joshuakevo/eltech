@@ -69,9 +69,9 @@
 </table>
 
 @php
-    $totalDeposits    = $transactions->where('type', 'deposit')->sum('amount');
-    $totalWithdrawals = $transactions->whereIn('type', ['withdrawal', 'transfer_out'])->sum('amount');
-    $totalInterest    = $transactions->where('type', 'interest')->sum('amount');
+    $totalDeposits    = $s['deposits'];
+    $totalWithdrawals = $s['withdrawals'];
+    $totalInterest    = $s['interest'];
 @endphp
 
 <div class="section-title">Summary</div>
@@ -92,13 +92,18 @@
             <th>Type</th>
             <th>Notes</th>
             <th class="text-right">Amount</th>
-            <th class="text-right">Balance After</th>
+            <th class="text-right">Balance</th>
         </tr>
     </thead>
     <tbody>
-    @forelse($transactions as $tx)
+        <tr>
+            <td>{{ optional($s['rows']->first())->transaction_date?->format('d M Y') }}</td>
+            <td colspan="3"><strong>Opening balance (brought forward)</strong></td>
+            <td class="text-right"><strong>{{ number_format($s['opening'], 0) }}</strong></td>
+        </tr>
+    @forelse($s['rows'] as $tx)
         @php
-            $isOut    = in_array($tx->type, ['withdrawal', 'transfer_out']);
+            $isOut    = $tx->is_out;
             $badgeCls = match($tx->type) {
                 'deposit'      => 'badge-deposit',
                 'withdrawal'   => 'badge-withdrawal',
@@ -115,11 +120,15 @@
             <td class="text-right {{ $isOut ? 'amount-debit' : 'amount-credit' }}">
                 {{ $isOut ? '-' : '+' }}{{ number_format($tx->amount, 0) }}
             </td>
-            <td class="text-right">{{ number_format($tx->balance_after, 0) }}</td>
+            <td class="text-right">{{ number_format($tx->running, 0) }}</td>
         </tr>
     @empty
         <tr><td colspan="5" class="text-center" style="padding:16px;color:#9ca3af">No transactions recorded.</td></tr>
     @endforelse
+        <tr>
+            <td colspan="4"><strong>Closing balance</strong></td>
+            <td class="text-right"><strong>{{ number_format($s['closing'], 0) }}</strong></td>
+        </tr>
     </tbody>
 </table>
 

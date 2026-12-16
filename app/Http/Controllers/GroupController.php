@@ -346,21 +346,19 @@ class GroupController extends Controller
             ->setPaper('a4', 'portrait')->download("{$file}.pdf");
     }
 
-    public function memberStatement(Group $group, GroupMember $member)
+    public function memberStatement(Request $request, Group $group, GroupMember $member)
     {
-        abort_unless($member->group_id === $group->id, 404);
+        abort_unless((int) $member->group_id === (int) $group->id, 404);
+        $request->validate(['from' => 'nullable|date', 'to' => 'nullable|date']);
+        $from = $request->filled('from') ? \Carbon\Carbon::parse($request->from)->toDateString() : null;
+        $to   = $request->filled('to') ? \Carbon\Carbon::parse($request->to)->toDateString() : null;
+        if ($from && $to && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
 
-        $transactions = \App\Models\GroupTransaction::where('group_id', $group->id)
-            ->where('member_id', $member->id)
-            ->latest('transaction_date')
-            ->latest('id')
-            ->paginate(50);
+        $s = $this->groupService->memberStatement($member, $from, $to);
 
-        $totalDeposited  = \App\Models\GroupTransaction::where('group_id', $group->id)->where('member_id', $member->id)->where('type', 'deposit')->sum('amount');
-        $totalWithdrawn  = \App\Models\GroupTransaction::where('group_id', $group->id)->where('member_id', $member->id)->whereIn('type', ['withdrawal', 'transfer_out'])->sum('amount');
-        $totalInterest   = \App\Models\GroupTransaction::where('group_id', $group->id)->where('member_id', $member->id)->where('type', 'interest')->sum('amount');
-
-        return view('groups.member-statement', compact('group', 'member', 'transactions', 'totalDeposited', 'totalWithdrawn', 'totalInterest'));
+        return view('groups.member-statement', compact('group', 'member', 's'));
     }
 
     public function transferToSavings(Request $request, Group $group, GroupMember $member)

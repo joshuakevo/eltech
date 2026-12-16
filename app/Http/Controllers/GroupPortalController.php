@@ -134,13 +134,9 @@ class GroupPortalController extends Controller
         [$leader, $group] = $this->resolveLeader();
         abort_if((int) $member->group_id !== (int) $group->id, 403);
 
-        $transactions = GroupTransaction::where('group_id', $group->id)
-            ->where('member_id', $member->id)
-            ->latest('transaction_date')
-            ->latest('id')
-            ->paginate(30);
+        $s = $this->groupService->memberStatement($member);
 
-        return view('group-portal.leader-member-statement', compact('group', 'leader', 'member', 'transactions'));
+        return view('group-portal.leader-member-statement', compact('group', 'leader', 'member', 's'));
     }
 
     public function memberStatementPdf(GroupMember $member)
@@ -148,13 +144,9 @@ class GroupPortalController extends Controller
         [$leader, $group] = $this->resolveLeader();
         abort_if((int) $member->group_id !== (int) $group->id, 403);
 
-        $transactions = GroupTransaction::where('group_id', $group->id)
-            ->where('member_id', $member->id)
-            ->latest('transaction_date')
-            ->latest('id')
-            ->get();
+        $s = $this->groupService->memberStatement($member);
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.group-member-statement', compact('group', 'member', 'transactions'))
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.group-member-statement', compact('group', 'member', 's'))
             ->setPaper('a4', 'portrait');
 
         return $pdf->download("group-statement-{$group->group_number}-{$member->name}.pdf");
