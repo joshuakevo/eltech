@@ -197,6 +197,7 @@ class GroupService
                     'journal_transaction_id' => $journal->id,
                     'created_by'             => auth()->id(),
                 ]);
+                $this->withdrawalFeeRow($group, $member, $fee, $date, $journal->id, 'equal_split');
             }
             return $txns;
         });
@@ -249,19 +250,20 @@ class GroupService
 
     // ── Withdrawal ────────────────────────────────────────────────────────
 
-    public function withdrawIndividual(Group $group, GroupMember $member, float $amount, string $date, string $notes = 'Group withdrawal', ?int $paymentSourceAccountId = null): GroupTransaction
+    public function withdrawIndividual(Group $group, GroupMember $member, float $amount, string $date, string $notes = 'Group withdrawal', ?int $paymentSourceAccountId = null, float $fee = 0): GroupTransaction
     {
+        $fee = max(0, round($fee, 2));
         if ($amount <= 0) {
             throw new \InvalidArgumentException('Withdrawal amount must be positive.');
         }
         if ((int) $member->group_id !== (int) $group->id) {
             throw new \InvalidArgumentException('Member does not belong to this group.');
         }
-        if ((float) $member->balance < $amount - 0.001) {
-            throw new \InvalidArgumentException('Insufficient member balance.');
+        if ((float) $member->balance < $amount + $fee - 0.001) {
+            throw new \InvalidArgumentException('Insufficient member balance' . ($fee > 0 ? ' for the withdrawal and the ' . number_format($fee) . ' fee.' : '.'));
         }
 
-        return DB::transaction(function () use ($group, $member, $amount, $date, $notes, $paymentSourceAccountId) {
+        return DB::transaction(function () use ($group, $member, $amount, $date, $notes, $paymentSourceAccountId, $fee) {
             $balBefore = (float) $member->balance;
             $balAfter  = round($balBefore - $amount, 2);
 
@@ -271,6 +273,7 @@ class GroupService
                 [
                     ['account_id' => $this->getGroupLiabilityAccountId($group), 'debit' => $amount, 'credit' => 0,      'description' => "Reduce savings — {$member->name}"],
                     ['account_id' => $paymentSourceAccountId ?? $this->getCashAccountId(), 'debit' => 0,       'credit' => $amount, 'description' => $notes],
+                    ...$this->withdrawalFeeLines($group, $fee),
                 ],
                 'groups',
                 $group->id
@@ -278,7 +281,7 @@ class GroupService
 
             $member->update(['balance' => $balAfter]);
 
-            return GroupTransaction::create([
+            $tx = GroupTransaction::create([
                 'group_id'               => $group->id,
                 'member_id'              => $member->id,
                 'type'                   => 'withdrawal',
@@ -291,11 +294,14 @@ class GroupService
                 'journal_transaction_id' => $journal->id,
                 'created_by'             => auth()->id(),
             ]);
+            $this->withdrawalFeeRow($group, $member, $fee, $date, $journal->id, 'individual');
+            return $tx;
         });
     }
 
-    public function withdrawGroupWideEqual(Group $group, float $totalAmount, string $date, string $notes = 'Group-wide withdrawal', ?int $paymentSourceAccountId = null): array
+    public function withdrawGroupWideEqual(Group $group, float $totalAmount, string $date, string $notes = 'Group-wide withdrawal', ?int $paymentSourceAccountId = null, float $fee = 0): array
     {
+        $fee = max(0, round($fee, 2));
         if ($totalAmount <= 0) {
             throw new \InvalidArgumentException('Total withdrawal must be positive.');
         }
@@ -316,18 +322,19 @@ class GroupService
         }
 
         foreach ($members as $m) {
-            if ((float) $m->balance < $amounts[$m->id] - 0.001) {
-                throw new \InvalidArgumentException("Equal split requires each member to have at least their share. Insufficient: {$m->name}");
+            if ((float) $m->balance < $amounts[$m->id] + $fee - 0.001) {
+                throw new \InvalidArgumentException("Equal split requires each member to have at least their share" . ($fee > 0 ? ' plus the fee' : '') . ". Insufficient: {$m->name}");
             }
         }
 
-        return DB::transaction(function () use ($group, $members, $amounts, $totalAmount, $date, $notes, $paymentSourceAccountId) {
+        return DB::transaction(function () use ($group, $members, $amounts, $totalAmount, $date, $notes, $paymentSourceAccountId, $fee) {
             $journal = $this->accounting->post(
                 $date,
                 "Group-wide withdrawal — {$group->name} (equal)",
                 [
                     ['account_id' => $this->getGroupLiabilityAccountId($group), 'debit' => $totalAmount, 'credit' => 0,           'description' => 'Group savings payout'],
                     ['account_id' => $paymentSourceAccountId ?? $this->getCashAccountId(), 'debit' => 0,            'credit' => $totalAmount, 'description' => $notes],
+                    ...$this->withdrawalFeeLines($group, $fee * $members->count()),
                 ],
                 'groups',
                 $group->id
@@ -358,8 +365,10 @@ class GroupService
         });
     }
 
-    public function withdrawGroupWideCustom(Group $group, array $memberIdToAmount, string $date, string $notes = 'Group-wide withdrawal', ?int $paymentSourceAccountId = null): array
+    public function withdrawGroupWideCustom(Group $group, array $memberIdToAmount, string $date, string $notes = 'Group-wide withdrawal', ?int $paymentSourceAccountId = null, float $fee = 0): array
     {
+        $fee = max(0, round($fee, 2));
+        $memberIdToAmount = array_filter($memberIdToAmount, fn ($a) => $a > 0);
         if (empty($memberIdToAmount)) {
             throw new \InvalidArgumentException('No withdrawal amounts provided.');
         }
@@ -375,18 +384,19 @@ class GroupService
             if (!$member) {
                 throw new \InvalidArgumentException('Invalid member id.');
             }
-            if ((float) $member->balance < $amt - 0.001) {
-                throw new \InvalidArgumentException("Insufficient balance for {$member->name}.");
+            if ((float) $member->balance < $amt + $fee - 0.001) {
+                throw new \InvalidArgumentException("Insufficient balance for {$member->name}" . ($fee > 0 ? ' (withdrawal plus fee)' : '') . '.');
             }
         }
 
-        return DB::transaction(function () use ($group, $memberIdToAmount, $members, $totalAmount, $date, $notes, $paymentSourceAccountId) {
+        return DB::transaction(function () use ($group, $memberIdToAmount, $members, $totalAmount, $date, $notes, $paymentSourceAccountId, $fee) {
             $journal = $this->accounting->post(
                 $date,
                 "Group-wide withdrawal — {$group->name} (custom)",
                 [
                     ['account_id' => $this->getGroupLiabilityAccountId($group), 'debit' => $totalAmount, 'credit' => 0,           'description' => 'Group savings payout'],
                     ['account_id' => $paymentSourceAccountId ?? $this->getCashAccountId(), 'debit' => 0,            'credit' => $totalAmount, 'description' => $notes],
+                    ...$this->withdrawalFeeLines($group, $fee * count($memberIdToAmount)),
                 ],
                 'groups',
                 $group->id
@@ -413,6 +423,7 @@ class GroupService
                     'journal_transaction_id' => $journal->id,
                     'created_by'             => auth()->id(),
                 ]);
+                $this->withdrawalFeeRow($group, $member, $fee, $date, $journal->id, 'custom');
             }
             return $txns;
         });
@@ -848,6 +859,70 @@ class GroupService
 
             return [$groupTxn, $savingsTxn];
         });
+    }
+
+    // ── Withdrawal fee (old system: 5,000 per member withdrawal) ─────────
+
+    public const WITHDRAWAL_FEE_NOTE = 'Withdrawal fee';
+
+    /** Default fee per member withdrawal (setting group_withdrawal_fee, default 5,000 as the old system charged). */
+    public function withdrawalFee(): float
+    {
+        return (float) \App\Models\SystemSetting::get('group_withdrawal_fee', 5000);
+    }
+
+    /** Journal lines for a withdrawal fee: DR group savings / CR 4006 Withdrawal Fee Income. */
+    protected function withdrawalFeeLines(Group $group, float $total): array
+    {
+        if ($total <= 0) {
+            return [];
+        }
+        return [
+            ['account_id' => $this->getGroupLiabilityAccountId($group), 'debit' => $total, 'credit' => 0, 'description' => 'Withdrawal fee'],
+            ['account_id' => $this->getWithdrawalFeeIncomeAccountId(), 'debit' => 0, 'credit' => $total, 'description' => 'Group withdrawal fee income'],
+        ];
+    }
+
+    /** The member's fee line (type withdrawal, notes "Withdrawal fee"), same journal as the withdrawal. */
+    protected function withdrawalFeeRow(Group $group, GroupMember $member, float $fee, string $date, int $journalId, string $postingType, ?string $notes = null): ?GroupTransaction
+    {
+        if ($fee <= 0) {
+            return null;
+        }
+        $member->refresh();
+        $before = (float) $member->balance;
+        $after  = round($before - $fee, 2);
+        $member->update(['balance' => $after]);
+        return GroupTransaction::create([
+            'group_id' => $group->id, 'member_id' => $member->id, 'type' => 'withdrawal', 'posting_type' => $postingType,
+            'amount' => $fee, 'balance_before' => $before, 'balance_after' => $after, 'transaction_date' => $date,
+            'notes' => $notes ?: self::WITHDRAWAL_FEE_NOTE, 'journal_transaction_id' => $journalId, 'created_by' => auth()->id(),
+        ]);
+    }
+
+    /** A withdrawal fee on its own (e.g. a fee missed on an earlier withdrawal). May take the balance below 0. */
+    public function chargeWithdrawalFee(Group $group, GroupMember $member, float $fee, string $date, ?string $notes = null): GroupTransaction
+    {
+        $fee = round($fee, 2);
+        if ($fee <= 0) {
+            throw new \InvalidArgumentException('The fee must be more than 0.');
+        }
+        if ((int) $member->group_id !== (int) $group->id) {
+            throw new \InvalidArgumentException('Member does not belong to this group.');
+        }
+        $notes = trim((string) $notes) !== '' ? self::WITHDRAWAL_FEE_NOTE . ' — ' . trim($notes) : self::WITHDRAWAL_FEE_NOTE;
+        return DB::transaction(function () use ($group, $member, $fee, $date, $notes) {
+            $journal = $this->accounting->post($date, "Group withdrawal fee — {$group->name} — {$member->name}", $this->withdrawalFeeLines($group, $fee), 'groups', $group->id);
+            $row = $this->withdrawalFeeRow($group, $member, $fee, $date, $journal->id, 'individual', $notes);
+            \App\Models\AuditLog::record('group_withdrawal_fee', "Withdrawal fee " . number_format($fee) . " charged to {$member->name} ({$group->name}) on {$date}", 'groups');
+            return $row;
+        });
+    }
+
+    protected function getWithdrawalFeeIncomeAccountId(): int
+    {
+        return Account::where('account_code', '4006')->value('id')
+            ?? throw new \RuntimeException('Withdrawal Fee Income account (4006) not found.');
     }
 
     // ── GL Helpers ────────────────────────────────────────────────────────

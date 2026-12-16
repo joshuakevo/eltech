@@ -84,6 +84,12 @@
                 </div>
             </div>
 
+            <div class="mb-3">
+                <label class="form-label fw-semibold">Withdrawal fee per member (UGX)</label>
+                <input type="number" name="fee" class="form-control" min="0" step="1" value="{{ old('fee', $defaultFee + 0) }}" style="max-width:200px">
+                <div class="form-text">Taken from each member's balance on top of the amount withdrawn — 4006 Withdrawal Fee Income. Put 0 for no fee.</div>
+            </div>
+
             <div class="d-flex gap-2">
                 <button type="submit" class="btn btn-danger">Post Withdrawal</button>
                 <a href="{{ route('groups.show', $group) }}" class="btn btn-outline-secondary">Cancel</a>

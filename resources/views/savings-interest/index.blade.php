@@ -270,6 +270,13 @@ function addBand() {
                 </form>
             </div>
         </div>
+        <div class="card mb-3">
+            <div class="card-body small">
+                <div class="fw-semibold mb-1"><i class="bi bi-journal-arrow-down me-1 text-primary"></i>Old-system interest (Jan–Jul 2026)</div>
+                <p class="text-muted mb-2">Interest members earned in the old system before the transfer, still in 2016 Group Interest Payable — upload the old Group Detailed Report to put it on their statements.</p>
+                <a href="{{ route('group-interest-bf.form') }}" class="btn btn-sm btn-outline-primary">Interest brought forward</a>
+            </div>
+        </div>
     </div>
 
     <div class="col-lg-8">

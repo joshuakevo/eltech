@@ -210,6 +210,7 @@ Route::middleware('auth')->group(function () {
     Route::post('groups/{group}/members/{member}/send-reset', [GroupController::class, 'sendMemberReset'])->name('groups.members.send-reset')->middleware('permission:manage groups');
     Route::post('groups/{group}/members/{member}/transfer-to-savings', [GroupController::class, 'transferToSavings'])->name('groups.members.transfer-to-savings')->middleware('permission:manage groups');
     Route::get('groups/{group}/members/{member}/statement', [GroupController::class, 'memberStatement'])->name('groups.members.statement')->middleware('permission:manage groups');
+    Route::post('groups/{group}/members/{member}/withdrawal-fee', [GroupController::class, 'chargeWithdrawalFee'])->name('groups.members.withdrawal-fee')->middleware('permission:manage groups');
     Route::get('groups/{group}/deposit', [GroupController::class, 'depositForm'])->name('groups.deposit')->middleware('permission:manage groups');
     Route::post('groups/{group}/deposit', [GroupController::class, 'deposit'])->name('groups.deposit.store')->middleware('permission:manage groups');
     Route::get('group-transactions/{groupTransaction}/edit', [GroupController::class, 'editTransaction'])->name('groups.transactions.edit')->middleware('permission:manage groups');
@@ -642,6 +643,13 @@ Route::middleware('auth')->group(function () {
         Route::post('savings-interest/groups/run', [\App\Http\Controllers\SavingsInterestController::class, 'runGroups'])->name('savings-interest.groups.run');
         Route::post('savings-interest/groups/undo', [\App\Http\Controllers\SavingsInterestController::class, 'undoGroups'])->name('savings-interest.groups.undo');
         Route::post('savings-interest/groups/rate', [\App\Http\Controllers\SavingsInterestController::class, 'saveGroupRate'])->name('savings-interest.groups.rate');
+        // Old-system group interest (1 Jan – 31 Jul 2026) brought forward onto members' group statements
+        Route::get('savings-interest/groups/brought-forward', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'form'])->name('group-interest-bf.form');
+        Route::post('savings-interest/groups/brought-forward/preview', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'preview'])->name('group-interest-bf.preview');
+        Route::post('savings-interest/groups/brought-forward/options', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'options'])->name('group-interest-bf.options');
+        Route::post('savings-interest/groups/brought-forward/confirm', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'confirm'])->name('group-interest-bf.confirm');
+        Route::post('savings-interest/groups/brought-forward/cancel', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'cancel'])->name('group-interest-bf.cancel');
+        Route::post('savings-interest/groups/brought-forward/{group}/undo', [\App\Http\Controllers\GroupInterestBroughtForwardController::class, 'undo'])->name('group-interest-bf.undo');
         Route::post('savings-interest/{product}/to-statements', [\App\Http\Controllers\SavingsInterestController::class, 'toStatements'])->name('savings-interest.to-statements');
         Route::post('savings-interest/{product}/run', [\App\Http\Controllers\SavingsInterestController::class, 'run'])->name('savings-interest.run');
         Route::post('savings-interest/{product}/bands', [\App\Http\Controllers\SavingsInterestController::class, 'saveBands'])->name('savings-interest.bands');

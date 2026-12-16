@@ -15,9 +15,43 @@
             &bull; <span class="badge {{ $member->is_leader ? 'bg-primary' : 'bg-secondary' }}">{{ $member->is_leader ? 'Leader' : 'Member' }}</span>
         </div>
     </div>
-    <a href="{{ route('groups.show', $group) }}" class="btn btn-sm btn-outline-secondary">
-        <i class="bi bi-arrow-left me-1"></i>Back to Group
-    </a>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#feeModal">
+            <i class="bi bi-cash-coin me-1"></i>Charge withdrawal fee
+        </button>
+        <a href="{{ route('groups.show', $group) }}" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-left me-1"></i>Back to Group
+        </a>
+    </div>
+</div>
+
+{{-- A withdrawal fee on its own, e.g. one missed on an earlier withdrawal --}}
+<div class="modal fade" id="feeModal" tabindex="-1">
+    <div class="modal-dialog">
+        <form method="POST" action="{{ route('groups.members.withdrawal-fee', [$group, $member]) }}" class="modal-content"
+              onsubmit="return confirm('Charge a withdrawal fee of ' + Number(this.fee.value).toLocaleString() + ' to {{ addslashes($member->name) }}?')">
+            @csrf
+            <div class="modal-header"><h6 class="modal-title fw-bold">Charge withdrawal fee — {{ $member->name }}</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <p class="small text-muted">For a fee missed on an earlier withdrawal. Taken from the member's balance on the date chosen: DR group savings / CR 4006 Withdrawal Fee Income. Reverse the journal to take it back.</p>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Fee (UGX)</label>
+                        <input type="number" name="fee" class="form-control" min="1" step="1" value="{{ app(\App\Services\GroupService::class)->withdrawalFee() + 0 }}" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Date (of the withdrawal)</label>
+                        <input type="date" name="transaction_date" class="form-control" max="{{ today()->toDateString() }}" required>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Note</label>
+                        <input type="text" name="notes" class="form-control" maxlength="200" placeholder="e.g. on the 300,000 withdrawal of 11/09/2026">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button class="btn btn-danger">Charge fee</button></div>
+        </form>
+    </div>
 </div>
 
 {{-- Summary cards (for the chosen period when From / To is set) --}}

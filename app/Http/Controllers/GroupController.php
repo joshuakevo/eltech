@@ -476,9 +476,11 @@ class GroupController extends Controller
             'member_id'                => 'required_if:mode,individual|nullable|exists:group_members,id',
             'custom_amounts'           => 'required_if:mode,custom|nullable|array',
             'custom_amounts.*'         => 'nullable|numeric|min:0',
+            'fee'                      => 'nullable|numeric|min:0',
         ]);
 
         $paymentSourceAccountId = (int) $data['payment_source_account_id'];
+        $fee = (float) ($data['fee'] ?? 0);
 
         try {
             if ($data['mode'] === 'individual') {
@@ -504,7 +506,8 @@ class GroupController extends Controller
     {
         $members = $group->activeMembers()->orderBy('name')->get();
         $paymentSourceAccounts = \App\Models\Account::where('is_payment_source', true)->where('is_active', true)->orderBy('account_code')->get();
-        return view('groups.withdrawal', compact('group', 'members', 'paymentSourceAccounts'));
+        $defaultFee = $this->groupService->withdrawalFee();
+        return view('groups.withdrawal', compact('group', 'members', 'paymentSourceAccounts', 'defaultFee'));
     }
 
     public function withdrawal(Request $request, Group $group)
@@ -526,21 +529,38 @@ class GroupController extends Controller
         try {
             if ($data['mode'] === 'individual') {
                 $member = GroupMember::where('group_id', $group->id)->where('id', $data['member_id'])->firstOrFail();
-                $this->groupService->withdrawIndividual($group, $member, (float) $data['amount'], $data['transaction_date'], $data['notes'] ?? 'Group withdrawal', $paymentSourceAccountId);
+                $this->groupService->withdrawIndividual($group, $member, (float) $data['amount'], $data['transaction_date'], $data['notes'] ?? 'Group withdrawal', $paymentSourceAccountId, $fee);
             } elseif ($data['mode'] === 'equal_split') {
-                $this->groupService->withdrawGroupWideEqual($group, (float) $data['amount'], $data['transaction_date'], $data['notes'] ?? 'Group-wide withdrawal', $paymentSourceAccountId);
+                $this->groupService->withdrawGroupWideEqual($group, (float) $data['amount'], $data['transaction_date'], $data['notes'] ?? 'Group-wide withdrawal', $paymentSourceAccountId, $fee);
             } else {
                 $amounts = [];
                 foreach ($data['custom_amounts'] ?? [] as $mid => $amt) {
                     if ($amt > 0) $amounts[(int) $mid] = round((float) $amt, 2);
                 }
-                $this->groupService->withdrawGroupWideCustom($group, $amounts, $data['transaction_date'], $data['notes'] ?? 'Group-wide withdrawal', $paymentSourceAccountId);
+                $this->groupService->withdrawGroupWideCustom($group, $amounts, $data['transaction_date'], $data['notes'] ?? 'Group-wide withdrawal', $paymentSourceAccountId, $fee);
             }
         } catch (\Throwable $e) {
             return back()->withErrors(['amount' => $e->getMessage()])->withInput();
         }
 
-        return redirect()->route('groups.show', $group)->with('success', 'Withdrawal posted.');
+        return redirect()->route('groups.show', $group)->with('success', 'Withdrawal posted' . ($fee > 0 ? ' with a ' . number_format($fee) . ' fee per member.' : '.'));
+    }
+
+    /** A withdrawal fee on its own, e.g. one missed on an earlier withdrawal (DR group savings / CR 4006). */
+    public function chargeWithdrawalFee(Request $request, Group $group, GroupMember $member)
+    {
+        $data = $request->validate([
+            'fee'              => 'required|numeric|min:1',
+            'transaction_date' => ['required', 'date', 'before_or_equal:today', new \App\Rules\DateInOpenPeriod()],
+            'notes'            => 'nullable|string|max:200',
+        ]);
+        abort_unless((int) $member->group_id === (int) $group->id, 404);
+        try {
+            $this->groupService->chargeWithdrawalFee($group, $member, (float) $data['fee'], $data['transaction_date'], $data['notes'] ?? null);
+        } catch (\InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+        return back()->with('success', 'Withdrawal fee of ' . number_format($data['fee']) . " charged to {$member->name}.");
     }
 
     // ── Edit a single (individual-mode) group transaction inline ───────────
