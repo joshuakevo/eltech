@@ -314,15 +314,7 @@ class LoanProvisionService
                 $label  = $type === 'specific'
                     ? 'Specific loan provision (arrears over 90 days) as at ' . $asAt
                     : 'General loan provision @ ' . rtrim(rtrim(number_format($rate, 4), '0'), '.') . '% as at ' . $asAt;
-                $lines  = $adjustment > 0
-                    ? [
-                        ['account_id' => $expenseAccount->id,   'debit' => $amount, 'credit' => 0, 'description' => $label . ' — charge'],
-                        ['account_id' => $provisionAccount->id, 'debit' => 0, 'credit' => $amount, 'description' => $label . ' — charge'],
-                    ]
-                    : [
-                        ['account_id' => $provisionAccount->id, 'debit' => $amount, 'credit' => 0, 'description' => $label . ' — write-back'],
-                        ['account_id' => $expenseAccount->id,   'debit' => 0, 'credit' => $amount, 'description' => $label . ' — write-back'],
-                    ];
+                $lines  = $this->segmentJournalLines($run, $adjustment, $label, $expenseAccount->id, $provisionAccount->id);
 
                 $transaction = $this->accountingService->post($asAt, $label, $lines, 'loan_provision', $run->id);
                 $run->update(['transaction_id' => $transaction->id]);
@@ -330,6 +322,67 @@ class LoanProvisionService
 
             return $run;
         });
+    }
+
+    /**
+     * The run's movement split by segment (user decision 16/12/2026), so provisions count under the members' segments:
+     * per segment = provision required on its members' loans in this run − the same in the previous posted run of
+     * this type; a first run (no previous run) shares its movement by each segment's share of the required provision.
+     * Whatever doesn't split (rounding, opening differences) goes to KDF, so the segment amounts add up to $adjustment.
+     *
+     * @return array<int|string, float> segment id ('' = none) => amount (+ charge, − write-back)
+     */
+    public function segmentSplit(LoanProvision $run, float $adjustment): array
+    {
+        $dp = $this->decimals();
+        $bySegment = fn (int $runId) => DB::table('loan_provision_lines')
+            ->leftJoin('clients', 'clients.id', '=', 'loan_provision_lines.client_id')
+            ->where('loan_provision_lines.loan_provision_id', $runId)
+            ->groupBy('clients.segment_id')
+            ->selectRaw('clients.segment_id as seg, SUM(loan_provision_lines.provision_amount) as amt')
+            ->pluck('amt', 'seg')->mapWithKeys(fn ($a, $seg) => [(string) ($seg ?? '') => (float) $a])->all();
+
+        $now  = $bySegment($run->id);
+        $prev = LoanProvision::where('provision_type', $run->provision_type)->where('status', 'posted')
+            ->where('id', '!=', $run->id)
+            ->where(fn ($q) => $q->whereDate('as_at_date', '<', $run->as_at_date)
+                ->orWhere(fn ($q2) => $q2->whereDate('as_at_date', $run->as_at_date)->where('id', '<', $run->id)))
+            ->orderByDesc('as_at_date')->orderByDesc('id')->first();
+        $before = $prev ? $bySegment($prev->id) : [];
+
+        $kdf = (string) (DB::table('client_segments')->whereRaw('UPPER(TRIM(name)) = ?', ['KDF'])->value('id') ?? '');
+        $split = [];
+        // members with no segment count under KDF
+        $totalNow = array_sum($now);
+        foreach (array_unique(array_merge(array_keys($now), array_keys($before))) as $seg) {
+            $key = $seg === '' ? $kdf : (string) $seg;
+            // First run (nothing to compare with): it tops up a pooled opening balance, so share the movement
+            // in proportion to each segment's required provision.
+            $amt = $prev ? ($now[$seg] ?? 0) - ($before[$seg] ?? 0)
+                : ($totalNow > 0 ? $adjustment * ($now[$seg] ?? 0) / $totalNow : 0);
+            $split[$key] = ($split[$key] ?? 0) + $amt;
+        }
+        $split = array_map(fn ($a) => round($a, $dp), $split);
+        $rest  = round($adjustment - array_sum($split), $dp);
+        if (abs($rest) >= 0.005) {
+            $split[$kdf] = round(($split[$kdf] ?? 0) + $rest, $dp);
+        }
+        return array_filter($split, fn ($a) => abs($a) >= 0.005);
+    }
+
+    /** Journal lines for a run's movement: one expense + provision pair per segment, each line tagged to its segment. */
+    public function segmentJournalLines(LoanProvision $run, float $adjustment, string $label, int $expenseAccountId, int $provisionAccountId): array
+    {
+        $names = DB::table('client_segments')->pluck('name', 'id');
+        $lines = [];
+        foreach ($this->segmentSplit($run, $adjustment) as $seg => $amt) {
+            $segId = $seg === '' ? null : (int) $seg;
+            $desc  = $label . ($amt > 0 ? ' — charge' : ' — write-back') . ($segId ? ' — ' . ($names[$segId] ?? '') : '');
+            $a     = abs($amt);
+            $lines[] = ['account_id' => $expenseAccountId,   'segment_id' => $segId, 'debit' => $amt > 0 ? $a : 0, 'credit' => $amt > 0 ? 0 : $a, 'description' => $desc];
+            $lines[] = ['account_id' => $provisionAccountId, 'segment_id' => $segId, 'debit' => $amt > 0 ? 0 : $a, 'credit' => $amt > 0 ? $a : 0, 'description' => $desc];
+        }
+        return $lines;
     }
 
     /**

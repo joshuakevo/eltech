@@ -741,6 +741,9 @@ class TransactionController extends Controller
 
         $reversalLines = $transaction->lines->map(fn($l) => [
             'account_id'  => $l->account_id,
+            // keep the member / segment so the reversal counts under the same segment as the original
+            'client_id'   => $l->client_id,
+            'segment_id'  => $l->segment_id,
             'debit'       => $l->credit,
             'credit'      => $l->debit,
             'description' => 'Reversal: ' . $l->description,
