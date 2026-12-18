@@ -376,7 +376,7 @@ class AccountingService
      *  4. the account's default segment (Chart of Accounts; income / expense accounts default to KDF)
      * $lines need: account_id, client_id, segment_id, transaction_id, module, module_id.
      */
-    public function segmentsForLines($lines): array
+    public function segmentsForLines($lines, bool $useAccountDefault = true): array
     {
         $clientByTransaction = $this->resolveClientIdsForTransactions($lines);
         $clientIds = $lines->map(fn ($l) => $l->client_id ?: ($clientByTransaction[$l->transaction_id] ?? null))->filter()->unique()->values();
@@ -388,12 +388,11 @@ class AccountingService
             // 1. the line's own member, 2. a segment picked on the line, 3. the member the journal is for,
             // 4. the account's default segment
             $journalClient = $clientByTransaction[$line->transaction_id] ?? null;
-            $out[$i] = match (true) {
-                (bool) $line->client_id  => $clientSegment[$line->client_id] ?? null,
-                (bool) $line->segment_id => $line->segment_id,
-                (bool) $journalClient    => $clientSegment[$journalClient] ?? null,
-                default                  => $accountSegment[$line->account_id] ?? null,
-            };
+            // A member with no segment falls through to the next rule rather than leaving the line in none.
+            $out[$i] = ($line->client_id ? ($clientSegment[$line->client_id] ?? null) : null)
+                ?: ($line->segment_id ?: null)
+                ?: ($journalClient ? ($clientSegment[$journalClient] ?? null) : null)
+                ?: ($useAccountDefault ? ($accountSegment[$line->account_id] ?? null) : null);
             $out[$i] = $out[$i] ? (int) $out[$i] : null;
         }
         return $out;

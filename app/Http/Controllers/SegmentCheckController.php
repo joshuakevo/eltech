@@ -11,8 +11,8 @@ use Illuminate\Http\Request;
 /**
  * Segment attribution of journal lines. A line belongs to a segment through its member (line client or the
  * loan / savings / deposit it posts to), else the segment picked on the line, else its account's default segment
- * (AccountingService::segmentsForLines). Segment Check lists income & expense lines that end up in no segment, so they
- * can be tagged in bulk; the same action tags lines from a journal's own page.
+ * (AccountingService::segmentsForLines). Segment Check lists income & expense lines that end up in no segment, or only in their account's default
+ * segment (KDF), so they can be tagged in bulk; the same action tags lines from a journal's own page.
  */
 class SegmentCheckController extends Controller
 {
@@ -33,16 +33,31 @@ class SegmentCheckController extends Controller
             ->get()->values();
 
         $segments = $accounting->segmentsForLines($lines);
-        $unassigned = $lines->filter(fn ($l, $i) => $segments[$i] === null)->values();
+        // Without the account default: lines that only count under a segment because of their account's default
+        // (income / expense accounts defaulted to KDF) are listed too, so they can be moved line by line.
+        $own = $accounting->segmentsForLines($lines, false);
+        foreach ($lines as $i => $l) {
+            $l->current_segment_id = $segments[$i];
+            $l->defaulted = $segments[$i] !== null && $own[$i] === null;
+        }
+        $unassigned = $lines->filter(fn ($l) => $l->current_segment_id === null)->values();
+        $defaulted  = $lines->filter(fn ($l) => $l->defaulted)->values();
 
         // A member was found but has no segment: fix on the member, not the line
         $memberNoSegment = $unassigned->filter(fn ($l) => $l->client_id)->count();
-        $byAccount = $unassigned->groupBy('account_id')->map(fn ($g) => [
+        $toSort = $unassigned->concat($defaulted);
+        $byAccount = $toSort->groupBy('account_id')->map(fn ($g) => [
             'account' => $g->first()->account, 'lines' => $g->count(), 'amount' => round($g->sum(fn ($l) => (float) $l->debit + (float) $l->credit), 2),
+            'none' => $g->filter(fn ($l) => $l->current_segment_id === null)->count(),
         ])->sortByDesc('amount')->values();
 
+        $accountId = (int) $request->account_id ?: null;
+        $listed = $accountId ? $toSort->filter(fn ($l) => (int) $l->account_id === $accountId)->values() : $toSort;
+
         $allSegments = ClientSegment::orderBy('name')->get();
-        return view('accounts.segment-check', compact('from', 'to', 'unassigned', 'byAccount', 'allSegments', 'memberNoSegment', 'lines'));
+        $segmentNames = $allSegments->pluck('name', 'id');
+        return view('accounts.segment-check', compact('from', 'to', 'unassigned', 'defaulted', 'byAccount', 'allSegments',
+            'segmentNames', 'memberNoSegment', 'lines', 'listed', 'accountId'));
     }
 
     /** Tag lines with a segment (lines tied to a member keep the member's segment). Blank segment removes the tag. */
