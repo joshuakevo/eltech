@@ -207,8 +207,39 @@
                     <div class="text-muted small">Total Outstanding</div>
                     @php $liveTotal = $loan->outstanding_principal + $loan->outstanding_interest + $currentPenalty; @endphp
                     <div class="fw-bold fs-5 text-danger">{{ number_format($liveTotal, $dp) }}</div>
+                    @if($loan->interest_accrued_to)
+                    <div style="font-size:.68rem" class="text-muted">interest charged to {{ $loan->interest_accrued_to->format('d M Y') }}</div>
+                    @endif
                 </div>
             </div>
+            @if($asAt)
+            <div class="col-12">
+                <div class="stat-card border-primary border-opacity-25" style="background:#f5f8ff">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div class="fw-semibold"><i class="bi bi-calendar-check me-1 text-primary"></i>Balance as at {{ \Carbon\Carbon::parse($asAt['date'])->format('d M Y') }}
+                            <span class="text-muted small fw-normal">— what it takes to clear the loan on that date</span></div>
+                        <form method="GET" class="d-flex gap-1 align-items-center">
+                            <input type="date" name="as_at" value="{{ $asAt['date'] }}" @if($asAt['last_charge']) min="{{ $asAt['last_charge'] }}" @endif class="form-control form-control-sm" style="width:150px">
+                            <button class="btn btn-sm btn-outline-primary">Show</button>
+                            @if($asAt['date'] !== today()->toDateString())<a href="{{ route('loans.show', $loan) }}" class="btn btn-sm btn-link">Today</a>@endif
+                        </form>
+                    </div>
+                    <div class="row g-2 text-center small">
+                        <div class="col-6 col-md"><div class="text-muted">Principal</div><div class="fw-bold">{{ number_format($asAt['principal'], $dp) }}</div></div>
+                        @if(isset($asAt['accrued']))
+                        <div class="col-6 col-md"><div class="text-muted">Interest charged, unpaid</div><div class="fw-bold">{{ number_format($asAt['interest_owed'], $dp) }}</div></div>
+                        <div class="col-6 col-md"><div class="text-muted">Interest since {{ \Carbon\Carbon::parse($asAt['from'])->format('d M') }}</div><div class="fw-bold">{{ number_format($asAt['accrued'], $dp) }}</div>
+                            <div class="text-muted" style="font-size:.68rem">{{ $asAt['days'] }} day(s) @ {{ rtrim(rtrim(number_format($asAt['rate'], 2), '0'), '.') }}% p.a.</div></div>
+                        @else
+                        <div class="col-6 col-md"><div class="text-muted">Interest</div><div class="fw-bold">{{ number_format($asAt['interest'], $dp) }}</div></div>
+                        @endif
+                        <div class="col-6 col-md"><div class="text-muted">Penalty</div><div class="fw-bold">{{ number_format($asAt['penalty'], $dp) }}</div></div>
+                        <div class="col-12 col-md"><div class="text-muted">Total to clear</div><div class="fw-bold fs-5 text-danger">{{ number_format($asAt['total'], $dp) }}</div></div>
+                    </div>
+                    @if(isset($asAt['accrued']))<div class="text-muted mt-1" style="font-size:.7rem">Interest after the last Run Loans charge is worked out by days (principal × rate × days ÷ 365; flat loans: the flat installment interest per period reached), the same as an early settlement on the repay form. Nothing is charged or saved by viewing it.</div>@endif
+                </div>
+            </div>
+            @endif
         </div>
     </div>
 </div>

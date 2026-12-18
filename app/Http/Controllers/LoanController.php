@@ -295,6 +295,26 @@ class LoanController extends Controller
         $currentPenalty   = $this->loanService->calculatePenaltyPublic($loan);
         $penaltyBreakdown = $this->loanService->penaltyBreakdown($loan);
 
+        // What the loan owes as at a date (default today): interest since the last Run Loans charge is worked out
+        // by days, the same figure as an early settlement on the repay form — so anyone viewing the loan sees today's
+        // balance without running loans. Nothing is saved.
+        $asAt = null;
+        if (in_array($loan->status, ['active', 'defaulted'], true)) {
+            $asAtDate = request('as_at');
+            $asAtDate = $asAtDate && preg_match('/^\d{4}-\d{2}-\d{2}$/', $asAtDate) ? $asAtDate : today()->toDateString();
+            // Not before the date interest counts from: the last charge, else the later of disbursement / transfer.
+            $lastCharge = $loan->interest_accrued_to?->toDateString()
+                ?? max((string) $loan->disbursement_date?->toDateString(), \App\Services\LoanInterestService::transferDateFor($loan));
+            if ($asAtDate < $lastCharge) {
+                $asAtDate = $lastCharge;
+            }
+            try {
+                $asAt = $this->loanService->calculateEarlySettlement($loan, $asAtDate) + ['date' => $asAtDate, 'last_charge' => $lastCharge];
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
         $paymentSourceAccounts = $loan->status === 'pending'
             ? \App\Models\Account::where('is_payment_source', true)->where('is_active', true)->orderBy('account_code')->get()
             : collect();
@@ -303,7 +323,7 @@ class LoanController extends Controller
             ->where('loan_id', $loan->id)->latest('id')->get();
         $offsetAccounts = app(\App\Services\LoanCorrectionService::class)->offsetAccounts();
 
-        return view('loans.show', compact('loan', 'schedulePreview', 'clientSavingsAccounts', 'currentPenalty', 'penaltyBreakdown', 'paymentSourceAccounts', 'corrections', 'offsetAccounts'));
+        return view('loans.show', compact('loan', 'schedulePreview', 'clientSavingsAccounts', 'currentPenalty', 'penaltyBreakdown', 'paymentSourceAccounts', 'corrections', 'offsetAccounts', 'asAt'));
     }
 
     // ── Balance correction ──────────────────────────────────────────────────
